@@ -292,6 +292,12 @@ ess4_long <-
                names_to = "prj_target",
                values_to = "prj_rating_scl")
 
+ess4_long_lin <- 
+  ess4_ana %>% 
+  pivot_longer(cols = paste0(prj_targets,"_lin"),
+               names_to = "prj_target",
+               values_to = "prj_rating_lin")
+
 # DESCRIPTIVES -----
 
 ## Scales & Correlations ----
@@ -340,7 +346,7 @@ cntry_corrs(data = ess4_ana,
 # MULTILEVEL VARIANCE DECOMPOSITION ----
 mlm_ess4_0_reg  <- lmer(prj_rating_scl ~ (1|region),     data = ess4_long)
 mlm_ess4_0_trg  <- lmer(prj_rating_scl ~ (1|prj_target), data = ess4_long)
-mlm_ess4_0_cse  <- lmer(prj_rating_scl ~ (1|idno),       data = ess4_long)
+mlm_ess4_0_cse  <- lmer(prj_rating_scl ~ (1|case),       data = ess4_long)
 mlm_ess4_0_trd  <- lmer(prj_rating_scl ~ (1|trad_raw),   data = ess4_long)
 
 iccs_null <- 
@@ -362,11 +368,11 @@ iccs_null
 #target nested in region
 #participant nested in region
 mlm_ess4_m1  <- lmer(prj_rating_scl ~ (1|region/prj_target),                           data = ess4_long)
-mlm_ess4_m2  <- lmer(prj_rating_scl ~ (1|region/prj_target) + (1|idno),                data = ess4_long)
-mlm_ess4_m3  <- lmer(prj_rating_scl ~ (1|region/prj_target) + (1|idno) + (1|trad_raw), data = ess4_long)
-mlm_ess4_m4  <- lmer(prj_rating_scl ~ (1|region/idno),                                 data = ess4_long)
-mlm_ess4_m5  <- lmer(prj_rating_scl ~ (1|region/idno) + (1|prj_target),                data = ess4_long)
-mlm_ess4_m6  <- lmer(prj_rating_scl ~ (1|region/idno) + (1|prj_target) + (1|trad_raw), data = ess4_long)
+mlm_ess4_m2  <- lmer(prj_rating_scl ~ (1|region/prj_target) + (1|case),                data = ess4_long)
+mlm_ess4_m3  <- lmer(prj_rating_scl ~ (1|region/prj_target) + (1|case) + (1|trad_raw), data = ess4_long)
+mlm_ess4_m4  <- lmer(prj_rating_scl ~ (1|region/case),                                 data = ess4_long)
+mlm_ess4_m5  <- lmer(prj_rating_scl ~ (1|region/case) + (1|prj_target),                data = ess4_long)
+mlm_ess4_m6  <- lmer(prj_rating_scl ~ (1|region/case) + (1|prj_target) + (1|trad_raw), data = ess4_long)
 
 #iccs
 rownames_to_column(get_iccs(mlm_ess4_m1)[2],"variable") %>% rename("Model 1" = "iccs") %>%
@@ -439,3 +445,18 @@ fig3 <-
 
 
 fig3
+
+
+
+mlm_ess4_m1_reg  <- lmer(prj_rating_lin ~ (1|region/prj_target),                           data = ess4_long_lin)
+mlm_ess4_m1_cnt  <- lmer(prj_rating_lin ~ (1|cntry_cde/prj_target),                           data = ess4_long_lin)
+
+summary(mlm_ess4_m1_reg)
+summary(mlm_ess4_m1_cnt)
+
+get_iccs(mlm_ess4_m1_reg)
+get_iccs(mlm_ess4_m1_cnt)
+
+
+mlm_ess4_m2  <- lmer(prj_rating_scl ~ (1|region/prj_target) + (1|case),                data = ess4_long_lin)
+mlm_ess4_m3  <- lmer(prj_rating_scl ~ (1|region/prj_target) + (1|case) + (1|trad_raw), data = ess4_long_lin)

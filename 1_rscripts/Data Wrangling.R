@@ -93,6 +93,24 @@ check_scale <- function(data, items, label = "") {
   if (length(items) > 1) print(psych::alpha(data[items])$total)
 }
 
+edu_levels <- c("ES-ISCED I", "ES-ISCED II", "ES-ISCED III",
+                "ES-ISCED IV", "ES-ISCED V1", "ES-ISCED V2")
+
+harmonise_edu <- function(x) {
+  x <- str_squish(as.character(x))  
+  out <- case_when(
+    x %in% c("isced_1", "ES-ISCED I , less than lower secondary")           ~ "ES-ISCED I",
+    x %in% c("isced_2", "ES-ISCED II, lower secondary")                     ~ "ES-ISCED II",
+    x %in% c("isced_3", "ES-ISCED IIIb, lower tier upper secondary",
+             "ES-ISCED IIIa, upper tier upper secondary")        ~ "ES-ISCED III",
+    x %in% c("isced_4", "ES-ISCED IV, advanced vocational, sub-degree")     ~ "ES-ISCED IV",
+    x %in% c("isced_6", "ES-ISCED V1, lower tertiary education, BA level")  ~ "ES-ISCED V1",
+    x %in% c("isced_7", "ES-ISCED V2, higher tertiary education, >= MA level") ~ "ES-ISCED V2",
+    .default = "Other/missing"                 # Other, Refusal, Don't know, Not possible …
+  )
+  factor(out, levels = edu_levels)
+}
+
 
 # =============================================================================
 # 1  STUDY 1 (RWA/SDO revisited, Study 1a)
@@ -110,7 +128,8 @@ cdbk_1 <- read_codebook(1) %>% mutate(variable = tolower(variable))
 ds1 <- ds1_raw %>%
   rename_from_codebook(cdbk_1, from = "variable", to = "variable_label") %>%
   recode_demographics() %>%
-  mutate(across(starts_with("prj_"), ~ reverse(.x, 1, 11)))
+  mutate(across(starts_with("prj_"), ~ reverse(.x, 1, 11)),
+         education = harmonise_edu(education))
 
 ## 1.3 Predictors: RWA, SDO (scale means); polid = single item ----
 rwa_items_1 <- names(select(ds1, starts_with("rwa_")))
@@ -152,7 +171,8 @@ cdbk_2 <- read_codebook(2) %>% mutate(variable = tolower(variable))
 ds2 <- ds2_raw %>%
   rename_from_codebook(cdbk_2, from = "variable", to = "variable_label") %>%
   recode_demographics() %>%
-  mutate(across(starts_with("prj_"), ~ reverse(.x, 1, 101)))
+  mutate(across(starts_with("prj_"), ~ reverse(.x, 1, 101)),
+         education = harmonise_edu(education))
 
 ## 2.3 Predictors ----
 rwa_items_2  <- names(select(ds2, starts_with("rwa_")))
@@ -193,17 +213,22 @@ cdbk_3 <- read_codebook(3)
 ## 3.2 Sample selection, rename, reverse-code prejudice ----
 # Inclusion: CO02 == 1 and MAXPAGE > 34
 # Prejudice items: 101-point scale (1–101), reversed (= 102 - x)
-ds3_raw <- ds3_raw %>%
-  #filter(CO02 == 1 & MAXPAGE > 34) %>%
+ds3 <- ds3_raw %>%
   rename_from_codebook(cdbk_3, from = "variable", to = "variable_label") %>%
   janitor::clean_names() %>%
-  #select(case, starts_with(c("rwa_", "sdo_", "prj_")), age, gender, polid, education) %>%
   mutate(across(starts_with("prj_"), ~ reverse(.x, 1, 101)),
          education = case_when(education == 1 ~ "isced_1",education == 2 ~ "isced_2",
                                education == 3 ~ "isced_2",education == 4 ~ "isced_2",
                                education == 5 ~ "isced_3",education == 6 ~ "isced_3",
                                education == 7 ~ "isced_3",education == 8 ~ "isced_4",
                                education == 9 ~ NA),
+         education = harmonise_edu(education),
+         education = as.factor(education),
+         gender = case_when(
+           gender == 1 ~ "female",
+           gender == 2 ~ "male",
+           is.na(gender) ~ "preferred not to answer"),
+         gender = as.factor(gender),
          dropout_wave = case_when(
            maxpage < 16 ~ "wave_1",
            (maxpage >= 16 & maxpage < 27) ~ "wave_2",
@@ -212,8 +237,13 @@ ds3_raw <- ds3_raw %>%
          consent = as.factor(case_when(consent == 1 ~ "yes",TRUE ~ "no"))
          )
 
-ds3_raw %>% janitor::tabyl(consent)
-ds3_raw %>% filter(consent == "yes") %>% janitor::tabyl(dropout_wave)
+ds3 %>% janitor::tabyl(consent)
+ds3 %>% filter(consent == "yes") %>% janitor::tabyl(dropout_wave)
+
+ds3 <- ds3 %>%
+  filter(consent == "yes" & dropout_wave == "finished_wave_3") %>%
+  select(case, starts_with(c("rwa_", "sdo_", "prj_")), age, gender, polid, education)
+  
 
 ## 3.3 Predictors per wave: RWA (9 items), SDO (4 items) ----
 waves <- paste0("w", 1:3)
@@ -260,6 +290,7 @@ ds3_prj <- ds3 %>%
                names_pattern = "^(prj_.*)_(w\\d)$", values_to = "prj_rating")
 
 ds3_lng <- full_join(ds3_prd, ds3_prj, by = c("case", "wave"))
+ds3_lng <- left_join(ds3_lng, ds3 %>% select(case,age,gender,education), by = "case")
 rm(ds3_prd, ds3_prj)
 
 
@@ -285,6 +316,7 @@ ds4 <- ds4_raw %>%
          gender      = as_factor(gender,  levels = "labels"),
          .keep = "unused") 
 
+
 ## 4.3 Variable types, age outliers, IDs ----
 num_vars_4 <- cdbk_4$variable_label[cdbk_4$var_type == "numeric"]
 
@@ -293,6 +325,7 @@ ds4 <- ds4 %>%
     across(any_of(num_vars_4), as.numeric),
     education_num = as_factor(education, levels = "values"),
     education     = as_factor(education, levels = "labels"),
+    education = harmonise_edu(education),
     age = if_else(age > median(age, na.rm = TRUE) + 3 * sd(age, na.rm = TRUE), NA_real_, age),
     region = clean_region(region),
     # Region labels are only unique within a country (e.g. "center" in PT and RU):
@@ -345,9 +378,22 @@ if (run_diagnostics) print(psych::describe(select(ds4, ends_with("_lin"))))
 
 prj_targets_4 <- names(scales_4)[-1]
 
-## 4.6 Analysis data set (items dropped) ----
-ds4_wde <- ds4 %>% select(-all_of(unlist(map(scales_4, "items"))))
+## 4.6 Exclusions Region missing and less than 50 Observations ----
+#region missing
+ds4 %>% filter(is.na(region_id)) %>% nrow() #2 participants
+ds4 <- ds4 %>% filter(!is.na(region_id))
 
+#regions with fewer than 50 observations
+n_region <- length(unique(na.omit(ds4$region_id)))
+exclude_region <- ds4 %>% group_by(region_id) %>% summarise(n = n()) %>% filter(n < 50) %>% pull(region_id)
+length(na.omit(exclude_region)) #55 Regions excluded
+ds4 %>% filter(region_id %in% na.omit(exclude_region)) %>% nrow() #1668 participants
+
+ds4 <- ds4 %>% filter(!(region_id %in% exclude_region))
+
+length(unique(ds4$region_id))
+## 4.7 Analysis data set (items dropped) ----
+ds4_wde <- ds4 %>% select(-all_of(unlist(map(scales_4, "items"))))
 
 # =============================================================================
 # 5  STUDY 5 (European Social Survey, wave 9, 2018)
@@ -379,6 +425,7 @@ ds5 <- ds5 %>%
     polid              = as.numeric(polid),
     education_num = as_factor(education, levels = "values"),
     education     = as_factor(education, levels = "labels"),
+    education  = harmonise_edu(education),
     region_lbl = clean_region(region_lbl),
     case       = paste0(cntry_cde, "_", case)
   )
@@ -413,22 +460,37 @@ ds5 <- ds5 %>%
 ds5 <- ds5 %>%
   group_by(cntry_lbl, region_lbl) %>%
   mutate(rgn_lvl_trad     = mean(trad,     na.rm = TRUE),
+         rgn_lvl_polid    = mean(polid,    na.rm = TRUE),
          rgn_lvl_anti_gay = mean(anti_gay, na.rm = TRUE),
          rgn_lvl_anti_mig = mean(anti_mig, na.rm = TRUE),
          cwc_trad         = trad     - rgn_lvl_trad,
+         cwc_polid        = polid    - rgn_lvl_polid,
          cwc_anti_gay     = anti_gay - rgn_lvl_anti_gay,
          cwc_anti_mig     = anti_mig - rgn_lvl_anti_mig) %>%
   group_by(cntry_lbl) %>%
   mutate(cntry_lvl_trad     = mean(trad,     na.rm = TRUE),
+         cntry_lvl_polid    = mean(polid,    na.rm = TRUE),
          cntry_lvl_anti_gay = mean(anti_gay, na.rm = TRUE),
          cntry_lvl_anti_mig = mean(anti_mig, na.rm = TRUE)) %>%
   ungroup() %>%
   mutate(gmc_anti_gay         = anti_gay - mean(anti_gay, na.rm = TRUE),
          gmc_anti_mig         = anti_mig - mean(anti_mig, na.rm = TRUE),
          rgn_lvl_anti_gay.gmc = rgn_lvl_anti_gay - mean(anti_gay, na.rm = TRUE),
-         rgn_lvl_anti_mig.gmc = rgn_lvl_anti_mig - mean(anti_mig, na.rm = TRUE))
+         rgn_lvl_anti_mig.gmc = rgn_lvl_anti_mig - mean(anti_mig, na.rm = TRUE),
+         cntry_lvl_anti_gay.gmc = cntry_lvl_anti_gay - mean(anti_gay, na.rm = TRUE),
+         cntry_lvl_anti_mig.gmc = cntry_lvl_anti_mig - mean(anti_mig, na.rm = TRUE))
 
 ## 5.7 Analysis data set (items dropped) ----
+exclude_regions <- ds5 %>% group_by(cntry_lbl,region_cde) %>% summarise(n = n(),.groups = "drop") %>% filter(n < 50)
+
+cat("== Regions in the complete dataset (NA excluded) ==","\nN = ",length(unique(na.omit(ds5$region_cde))))
+cat("== Participants With Missing Regional Information ==","\nn = ",ds5 %>% filter(is.na(region_cde)) %>% nrow())
+cat("== Excluded n Regions n < 50 Observations ==","\nn = ",length(na.omit(exclude_regions$region_cde)))
+cat("== Excluded Participants from Regions n < 50 Observations ==","\nn = ",sum(exclude_regions$n))
+
+ds5 <- ds5 %>% filter(!(region_cde %in% as.character(exclude_regions$region_cde)))
+
+## 5.8 Analysis data set (items dropped) ----
 ds5_wde <- ds5 %>% select(!matches("_[0-9]$"))
 
 
@@ -445,3 +507,5 @@ analysis_data <- list(
 )
 
 iwalk(analysis_data, ~ saveRDS(.x, file.path(out_dir, paste0(.y, ".rds"))))
+
+
