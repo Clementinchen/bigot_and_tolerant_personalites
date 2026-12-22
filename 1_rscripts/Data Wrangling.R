@@ -193,17 +193,27 @@ cdbk_3 <- read_codebook(3)
 ## 3.2 Sample selection, rename, reverse-code prejudice ----
 # Inclusion: CO02 == 1 and MAXPAGE > 34
 # Prejudice items: 101-point scale (1–101), reversed (= 102 - x)
-ds3 <- ds3_raw %>%
-  filter(CO02 == 1 & MAXPAGE > 34) %>%
+ds3_raw <- ds3_raw %>%
+  #filter(CO02 == 1 & MAXPAGE > 34) %>%
   rename_from_codebook(cdbk_3, from = "variable", to = "variable_label") %>%
   janitor::clean_names() %>%
-  select(case, starts_with(c("rwa_", "sdo_", "prj_")), age, gender, polid, education) %>%
+  #select(case, starts_with(c("rwa_", "sdo_", "prj_")), age, gender, polid, education) %>%
   mutate(across(starts_with("prj_"), ~ reverse(.x, 1, 101)),
          education = case_when(education == 1 ~ "isced_1",education == 2 ~ "isced_2",
                                education == 3 ~ "isced_2",education == 4 ~ "isced_2",
                                education == 5 ~ "isced_3",education == 6 ~ "isced_3",
                                education == 7 ~ "isced_3",education == 8 ~ "isced_4",
-                               education == 9 ~ NA))
+                               education == 9 ~ NA),
+         dropout_wave = case_when(
+           maxpage < 16 ~ "wave_1",
+           (maxpage >= 16 & maxpage < 27) ~ "wave_2",
+           (maxpage >= 27 & maxpage < 34) ~ "wave_3",
+           maxpage >= 34 ~ "finished_wave_3"  ),
+         consent = as.factor(case_when(consent == 1 ~ "yes",TRUE ~ "no"))
+         )
+
+ds3_raw %>% janitor::tabyl(consent)
+ds3_raw %>% filter(consent == "yes") %>% janitor::tabyl(dropout_wave)
 
 ## 3.3 Predictors per wave: RWA (9 items), SDO (4 items) ----
 waves <- paste0("w", 1:3)

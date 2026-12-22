@@ -48,9 +48,9 @@ ess4_raw <-
 ess4_raw <- 
   ess4_raw %>%
   mutate(
-    lrscale = as.numeric(lrscale),
-    education_eisced_num = as_factor(education_eisced, levels = "value"),
-    education_eisced     = as_factor(education_eisced, levels = "label"),
+    polid = as.numeric(polid),
+    education_num = as_factor(education, levels = "value"),
+    education     = as_factor(education, levels = "label"),
     age                  = case_when(age > (median(ess4_raw$age,na.rm = T) + 3*sd(age,na.rm = T)) ~ NA,
                                      TRUE ~ age),
     across(starts_with(c("trad_","prj_")),~as.numeric(.)),
@@ -62,7 +62,7 @@ ess4_raw <-
     ),
     region = case_when(region == "x" ~ NA,
                        TRUE ~ region),
-    idno = paste0(cntry_cde,"_",idno)
+    case = paste0(cntry_cde,"_",case)
     
   )
 

@@ -115,8 +115,8 @@ library(tidyverse)
 
 
 raw_data = read.csv(
-  file = './0_data/personality_group_prejudice_study_1_utf8.csv', 
-  header = TRUE, sep = ";", na.strings = c("","-9","-1"),encoding = "UTF-8",
+  file = './0_data/rwa_sdo_revisited_study_3.csv', 
+  header = TRUE, sep = ",", na.strings = c("","-9","-1"),encoding = "UTF-8",
 )
 
 cdbk_3 <- openxlsx::read.xlsx("./0_data/collective_nature_of_pejudice_codebook.xlsx", sheet = 3)

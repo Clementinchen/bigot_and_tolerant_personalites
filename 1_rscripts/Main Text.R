@@ -22,9 +22,10 @@ library(lme4)
 library(patchwork)
 library(sf)
 library(spdep)
+library(ggrepel)
 
 set.seed(1234)                # bootstrap CIs
-n_boot   <- 100               # parametric bootstrap iterations (ICC CIs)
+n_boot   <- 10               # parametric bootstrap iterations (ICC CIs)
 data_dir <- "./1_analysis_data"
 plot_dir <- "./4_plots"
 dir.create(plot_dir, showWarnings = FALSE)
@@ -91,8 +92,16 @@ var_decomp <- function(m, digits = c(b = 2, se = 2)) {
 }
 
 # Fit the Table 2 models (one per fixed effect) and decompose their variance
-table2 <- function(data, random, predictors, digits = c(b = 2, se = 2)) {
-  map(predictors, \(p) lmer(reformulate(c(p, random), "prj_rating"), data = data)) |>
+#table2 <- function(data, random, predictors, digits = c(b = 2, se = 2)) {
+#  map(predictors, \(p) lmer(reformulate(c(p, random), "prj_rating"), data = data)) |>
+#    map(var_decomp, digits = digits) |>
+#    list_rbind(names_to = "Model") |>
+#    relocate(any_of(unname(icc_labels)), .after = Model)
+#}
+
+table2 <- function(data, models, digits = c(b = 2, se = 2)) {
+  models |>
+    map(\(f) lmer(f, data = data)) |>
     map(var_decomp, digits = digits) |>
     list_rbind(names_to = "Model") |>
     relocate(any_of(unname(icc_labels)), .after = Model)
@@ -185,6 +194,7 @@ show("Table 1: Studies 1-3, M (SD)",
             "Study 3" = map_chr(ds3_pm[c("rwa", "sdo", "polid")], msd)))
 
 ## 2.3 Figure 2: within-/between-target variance and correlations ----
+
 fig2_dat <- list("Study 1" = ds1_lng, "Study 2" = ds2_lng, "Study 3" = ds3_lng) |>
   map(\(d) select(d, rwa, sdo, prj_target, prj_rating)) |>
   list_rbind(names_to = "Study") |>
@@ -204,48 +214,107 @@ fig2_stats <- fig2_dat |>
           .by  = c(Study, target)) |>
   mutate(target = fct_reorder(target, mean, .fun = base::mean))   # order by mean across studies
 
-# Superscripts: studies that included the target
-target_labels <- fig2_stats |>
-  summarise(lab = paste0("'", first(target), "'^'", paste(str_extract(Study, "\\d"), collapse = ","), "'"),
-            .by = target) |>
-  deframe()
 
-pd         <- position_dodge(width = .6)
-study_cols <- c("Study 1" = "#4A7169", "Study 2" = "#CB87B4", "Study 3" = "#EFB344")
+## 1. Daten flach machen
+plot_dat <-
+  fig2_stats |>
+  ungroup() |>
+  mutate(
+    r_rwa  = RWA$r,
+    r_sdo  = SDO$r,
+    r_mean = (r_rwa + r_sdo) / 2        # Farbvariable
+  )
 
-fig2_panel <- function(x, xmin, xmax, xlab, vline = 0) {
-  ggplot(fig2_stats, aes({{ x }}, target, colour = Study, shape = Study)) +
-    geom_vline(xintercept = vline, linetype = 2, colour = "grey70") +
-    geom_errorbar(aes(xmin = {{ xmin }}, xmax = {{ xmax }}), width = .15, position = pd,
-                  orientation = "y") +
-    geom_point(size = 2, position = pd) +
-    scale_colour_manual(values = study_cols) +
-    labs(x = xlab, y = NULL) +
-    theme_minimal(base_size = 11) +
-    theme(legend.position = "bottom", panel.grid.major.y = element_blank())
-}
+## 2. Extreme Targets: stärkste negative/positive r je Skala
+extremes <-
+  bind_rows(
+    slice_min(plot_dat, r_sdo, n = 1),
+    slice_max(plot_dat, r_sdo, n = 1)
+  ) |>
+  distinct(Study, target, .keep_all = TRUE)
 
-no_y <- theme(axis.text.y = element_blank(), axis.ticks.y = element_blank())
+## 3. Symmetrische Farbskala um 0
+lim <- max(abs(plot_dat$r_mean), na.rm = TRUE)
 
-fig2 <- (fig2_panel(mean, mean - sd, mean + sd, "Mean (±1 SD)") +
-           scale_y_discrete(labels = \(x) parse(text = target_labels[x])) |
-         fig2_panel(RWA$r, RWA$low, RWA$high, "r (RWA)") + no_y |
-         fig2_panel(SDO$r, SDO$low, SDO$high, "r (SDO)") + no_y) +
-  plot_layout(widths = c(1.5, 1, 1), guides = "collect") &
-  theme(legend.position = "bottom")
+## 4. Plot
+ggplot(plot_dat, aes(r_rwa, r_sdo)) +
+  geom_hline(yintercept = 0, colour = "grey70", linetype = 2) +
+  geom_vline(xintercept = 0, colour = "grey70", linetype = 2) +
+  geom_point(
+    aes(shape = Study, fill = r_mean),
+    size = 3, colour = "grey25", stroke = .4
+  ) +
+  geom_text_repel(
+    data = extremes,
+    aes(label = target),
+    size = 4, box.padding = .2,
+    min.segment.length = 0, seed = 1
+  ) +
+  scale_fill_gradient2(
+    name     = "Pearson \nCorrelation",
+    low      = "#2a78d6",
+    mid      = "#f0efec",
+    high     = "#e34948",
+    midpoint = 0,
+    limits   = c(-lim, lim)
+  ) +
+  scale_shape_manual(values = c(21, 22, 24)) +   # gefüllte Formen
+  coord_fixed() +
+  labs(
+    x = "Correlation RWA ~ Target Group",
+    y = "Correlation SDO ~ Target Group"
+  ) +
+  theme_minimal(base_size = 11) +
+  theme(panel.grid.minor = element_blank())
 
-ggsave(file.path(plot_dir, "fig2.png"), fig2, width = 8, height = 8, dpi = 300, bg = "white")
+
+ggsave(file.path(plot_dir, "fig2.png"), last_plot(), width = 8, height = 6, dpi = 300, bg = "white")
+
 
 ## 2.4 Table 2: variance decomposition ----
+
+#specify models study 1
+models_study1 <- list(
+  model0  = prj_rating ~ (1 | case) + (1 | prj_target),
+  model2a = prj_rating ~ (1 | case) + (1 | prj_target) + rwa_scl,
+  model2b = prj_rating ~ (1 | case) + (1 | prj_target) + sdo_scl,
+  model2c = prj_rating ~ (1 | case) + (1 | prj_target) + polid_scl
+  )
+
+#specify models study 2
+models_study2 <- list(
+  model0  = prj_rating ~ (1 | case) + (1 | prj_target),
+  model2a = prj_rating ~ (1 | case) + (1 | prj_target) + rwa_scl,
+  model2b = prj_rating ~ (1 | case) + (1 | prj_target) + sdo_scl,
+  model2c = prj_rating ~ (1 | case) + (1 | prj_target) + polid_scl
+)
+
+#specify models study 3
+models_study3 <- list(
+  model0  = prj_rating ~ (1 | case) + (1 | prj_target) + (1|prj_target:case),
+  model2a = prj_rating ~ (1 | case) + (1 | prj_target) + (1|prj_target:case) + rwa_scl,
+  model2b = prj_rating ~ (1 | case) + (1 | prj_target) + (1|prj_target:case) + sdo_scl,
+  model2c = prj_rating ~ (1 | case) + (1 | prj_target) + (1|prj_target:case) + polid_scl
+)
+
+
 # Each model uses all available observations (lme4 default: rows with missing
 # values in the model variables are dropped per model)
-show("Table 2: Study 1", table2(ds1_lng, c("(1|case)", "(1|prj_target)"), predictors))
-show("Table 2: Study 2", table2(ds2_lng, c("(1|case)", "(1|prj_target)"), predictors))
+# see input n bootstraps above (default n = 1000)
+# will eventually take multiple hours to run bootstraps across all studies
+show("Table 2: Study 1", table2(ds1_lng, models_study1))
+show("Table 2: Study 2", table2(ds2_lng, models_study2))
+show("Table 2: Study 3", table2(ds3_lng, models_study3))
 
-# Study 3: repeated measures -> additional target x participant component
-show("Table 2: Study 3",
-     table2(ds3_lng, c("(1|case)", "(1|prj_target)", "(1|prj_target:case)"), predictors))
-
+# see input n bootstraps above (default n = 1000)
+# will eventually take multiple hours to run bootstraps across all studies
+bind_rows(
+  "Study 1" = table2(ds1_lng, models_study1),
+  "Study 2" = table2(ds2_lng, models_study2),
+  "Study 3" = table2(ds3_lng, models_study3),
+  .id = "Study"
+) |>
+  gt(groupname_col = "Study")
 
 # =============================================================================
 # 3  STUDY 4 (ESS round 4)
@@ -256,10 +325,15 @@ prj_4 <- c(immigrants = "Immigrants", gay = "Gay people", unemployed = "Unemploy
            age70 = "People over 70")
 
 ## 3.1 Participants ----
+n_rgn <- count(ds4_wde, region_id)$n
 show("Study 4: Participants",
      c(describe_sample(ds4_wde),
        sprintf("%d countries, %d regions", n_distinct(ds4_wde$cntry_lbl),
-               n_distinct(ds4_wde$region_id, na.rm = TRUE))))
+               n_distinct(ds4_wde$region_id, na.rm = TRUE)),
+     sprintf("Observations per region: M = %.2f, SD = %.2f, range = %d–%s",
+             mean(n_rgn), sd(n_rgn), min(n_rgn), num(max(n_rgn))))
+     
+     )
 
 ## 3.2 Table 1: M (SD) ----
 show("Table 1: Study 4, M (SD)",
@@ -274,40 +348,8 @@ show("Study 4: Correlations",
        paste("People over 70  ~ traditionalism:           ", cor_txt(trad_raw,  prj_age70_raw)),
        paste("People over 70  ~ political self-placement: ", cor_txt(polid_raw, prj_age70_raw)))))
 
-## 3.4 Figure 3: region, country and grand means per target ----
-fig3_dat <- ds4_wde |>
-  select(cntry_lbl, region_id, all_of(paste0("prj_", names(prj_4), "_lin"))) |>
-  pivot_longer(starts_with("prj_"), names_to = "target", values_to = "rating") |>
-  mutate(target = fct_recode(target, "Old (70)" = "prj_age70_lin", "Young (20)" = "prj_age20_lin",
-                             "Gay/Lesbian" = "prj_gay_lin", "Women" = "prj_women_lin",
-                             "Immigrants" = "prj_immigrants_lin", "Unemployed" = "prj_unemployed_lin"),
-         target = fct_reorder(target, rating, .fun = mean, .na_rm = TRUE))
 
-fig3_region  <- fig3_dat |> filter(!is.na(region_id)) |>
-  summarise(m = mean(rating, na.rm = TRUE), .by = c(region_id, target))
-fig3_country <- fig3_dat |> summarise(m = mean(rating, na.rm = TRUE), .by = c(cntry_lbl, target))
-fig3_grand   <- fig3_dat |> summarise(m = mean(rating, na.rm = TRUE), sd = sd(rating, na.rm = TRUE),
-                                      .by = target)
-
-fig3 <- ggplot(mapping = aes(target, m)) +
-  geom_line(data = fig3_region,  aes(group = region_id, colour = "Region mean"),
-            alpha = .25, linewidth = .3) +
-  geom_line(data = fig3_country, aes(group = cntry_lbl, colour = "Country mean"), alpha = .6) +
-  geom_errorbar(data = fig3_grand, aes(ymin = m - sd, ymax = m + sd), width = .1) +
-  geom_line(data = fig3_grand, aes(group = 1, colour = "Grand mean"), linewidth = 1) +
-  geom_point(data = fig3_grand, aes(colour = "Grand mean"), shape = 18, size = 4) +
-  scale_colour_manual(values = c("Country mean" = "#2A7BDE", "Grand mean" = "black",
-                                 "Region mean" = "grey55"), name = NULL) +
-  coord_cartesian(ylim = c(0, 1)) +
-  labs(x = NULL, y = "Prejudice rating (0–1)",
-       caption = "Grey lines = region profiles · blue lines = country profiles ·\nblack = grand mean per item, error bars = ±1 SD (within-target variance)") +
-  theme_minimal(base_size = 12) +
-  theme(legend.position = "top", panel.grid.major.x = element_blank(),
-        panel.grid.minor = element_blank())
-
-ggsave(file.path(plot_dir, "fig3.png"), fig3, width = 10, height = 5, dpi = 300, bg = "white")
-
-## 3.5 ICCs of null models: region vs. country ----
+## 3.4 ICCs of null models: region vs. country ----
 show("Study 4: ICC region vs. country (null models per target)",
      map(names(prj_4), \(t) {
        icc <- map_dbl(c(Region = "region_id", Country = "cntry_lbl"), \(g)
@@ -322,22 +364,38 @@ ds4_lng <- ds4_wde |>
   select(case, region_id, trad_scl, polid_scl, all_of(paste0("prj_", names(prj_4), "_lin"))) |>
   pivot_longer(starts_with("prj_"), names_to = "prj_target", values_to = "prj_rating")
 
-re_nested <- c("(1|case)", "(1|prj_target)", "(1|region_id)", "(1|region_id:prj_target)")
+#specify models study 4
+models_study4 <- list(
+  model0  = prj_rating ~ (1 | case) + (1 | prj_target),
+  model1  = prj_rating ~ (1 | case) + (1 | prj_target) + (1 | region_id:prj_target),
+  model2a = prj_rating ~ (1 | case) + (1 | prj_target) + (1 | region_id:prj_target) + trad_scl,
+  model2b = prj_rating ~ (1 | case) + (1 | prj_target) + (1 | region_id:prj_target) + polid_scl
+)
 
-show("Table 2: Study 4",
-     bind_rows(
-       table2(ds4_lng, c("(1|case)", "(1|prj_target)"),
-              c("Random Effects Only: No Regional Nesting" = "1")),
-       table2(ds4_lng, re_nested,
-              c("Random Effects Only: Regional Nesting"  = "1",
-                "Fixed effect: Traditionalism"           = "trad_scl",
-                "Fixed effect: Political Self-Placement" = "polid_scl"),
-              digits = c(b = 3, se = 4))))
+# Table 2 Study 4 results
+# see input n bootstraps above
+# will run multiple hours depending on your system
+show("Table 2: Study 4",table2(ds4_lng,models_study4))
+
+# Table 2 complete results
+# see input n bootstraps above
+# will run multiple hours depending on your system
+bind_rows(
+  "Study 1" = table2(ds1_lng, models_study1),
+  "Study 2" = table2(ds2_lng, models_study2),
+  "Study 3" = table2(ds3_lng, models_study3),
+  "Study 4" = table2(ds4_lng, models_study4),
+  .id = "Study"
+) |>
+  gt(groupname_col = "Study")
+
 
 ## 3.7 Spatial analysis: Moran's I and Figure 4 ----
 # Region polygons and background map are created in "Study_4_geodata.R"
 ds4_geo     <- readRDS(file.path(data_dir, "ds4_geo.rds"))
 base_europe <- readRDS(file.path(data_dir, "base_europe.rds"))
+
+ds4_geo <- ds4_geo %>% filter(region_id %in% unique(ds4_wde$region_id))
 
 ds4_sp <- ds4_wde |>
   mutate(region_id = as.character(region_id)) |>
@@ -347,6 +405,16 @@ show("Study 4: Spatial analysis sample",
      c(sprintf("%d of %d regions matched to geographical information",
                nrow(ds4_geo), n_distinct(ds4_wde$region_id, na.rm = TRUE)),
        describe_sample(ds4_sp)))
+
+
+show("Excluded n Regions by Country",
+     ds4_wde %>%
+       filter(!(region_id %in% ds4_geo$region_id)) %>%
+       select(cntry_lbl,region_id) %>%
+       distinct() %>%
+       group_by(cntry_lbl) %>%
+       summarise(n = n()))
+
 
 # Regional prejudice means (0–1 metric) merged onto the region polygons
 geo4 <- ds4_geo |>
@@ -409,17 +477,21 @@ show("Table 1: Study 5, M (SD)",
 
 ## 4.3 ICCs of null models ----
 show("Study 5: ICC (null models, region)",
-     sprintf("%-15s ICC = %.2f", c("Anti-gay:", "Anti-immigrant:"),
-             map_dbl(c("anti_gay", "anti_mig"), \(y)
-               var_props(lmer(reformulate("(1|region_cde)", y), data = ds5, REML = FALSE))["region_cde"])))
+     sprintf("%-15s ICC = %s", c("Anti-gay:", "Anti-immigrant:"),
+             map_chr(c("anti_gay", "anti_mig"), \(y) {
+               m   <- lmer(reformulate("(1|region_cde)", y), data = ds5, REML = FALSE)
+               icc <- \(m) var_props(m)[["region_cde"]]
+               ci  <- quantile(bootMer(m, icc, nsim = 1000, seed = 123)$t, c(.025, .975), na.rm = TRUE)
+               sprintf("%.2f [%.2f, %.2f]", icc(m), ci[1], ci[2])
+             })))
 
 ## 4.4 Multilevel models ----
 # Level 1: traditionalism and prejudice toward the other target, centred within region
 # Level 2: regional prejudice toward the other target (grand-mean centred)
-controls <- "polid + age + gender + education_num"
+controls <- "age + gender + education_num"
 
-f_gay <- anti_gay ~ cwc_trad + cwc_anti_mig + rgn_lvl_anti_mig.gmc + (cwc_trad + cwc_anti_mig | region_cde)
-f_mig <- anti_mig ~ cwc_trad + cwc_anti_gay + rgn_lvl_anti_gay.gmc + (cwc_trad + cwc_anti_gay | region_cde)
+f_gay <- anti_gay ~ cwc_trad + cwc_polid + cwc_anti_mig + rgn_lvl_anti_mig.gmc + (1 | region_cde)
+f_mig <- anti_mig ~ cwc_trad + cwc_polid + cwc_anti_gay + rgn_lvl_anti_gay.gmc + (1 | region_cde)
 
 mods_5 <- list(
   "Anti-Gay"       = f_gay,
@@ -441,17 +513,20 @@ coefs_5 <- mods_5 |>
                   cwc_anti_gay         = "Individual Prejudice",
                   rgn_lvl_anti_mig.gmc = "Contextual Prejudice",
                   rgn_lvl_anti_gay.gmc = "Contextual Prejudice",
-                  polid                = "Political Self-Placement",
+                  cwc_polid            = "Political Self-Placement",
                   age                  = "Age",
                   education_num        = "Education",
                   genderFemale         = "Gender [Female]")[Parameter])
 
 show("Study 5: Standardised coefficients",
      coefs_5 |>
-       filter(term %in% c("Contextual Prejudice", "Traditionalism", "Individual Prejudice")) |>
+       filter(term %in% c("Contextual Prejudice", "Traditionalism", "Individual Prejudice", "Political Self-Placement")) |>
        transmute(Model, Predictor = term,
-                 Result = sprintf("B = %.2f, SE = %.2f, %s, 95%% CI [%.2f, %.2f]",
+                 Result = sprintf("B = %.2f, SE = %.4f, %s, 95%% CI [%.2f, %.2f]",
                                   Coefficient, SE, p_txt(p), CI_low, CI_high)))
+
+performance::r2_nakagawa(mods_5$`Anti-Gay`)
+performance::r2_nakagawa(mods_5$`Anti-Immigrant`)
 
 ## 4.5 Figure 5: coefficients of the models with controls ----
 fig5 <- coefs_5 |>

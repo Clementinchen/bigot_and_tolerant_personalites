@@ -59,7 +59,7 @@ scale_descriptives <- function(data, prefixes,single_items) {
 # STUDY 1 ----
 
 ## Get Data----
-ds1_raw <- read.csv(file = './0_data/rwa_sdo_revisited_study_1a.csv', 
+ds1_raw <- read.csv(file = './0_data/rwa_sdo_revisited_study_1.csv', 
                 header = TRUE, sep = ",", as.is = T, na.strings = c("-1","-9",NA))  %>%
   janitor::clean_names(.)
 
@@ -239,7 +239,7 @@ ds1_lng <-
 #STUDY 2 ----
 
 ## get data----
-ds2_raw <- read.csv(file = './0_data/rwa_sdo_revisited_study_1b.csv', 
+ds2_raw <- read.csv(file = './0_data/rwa_sdo_revisited_study_2.csv', 
                     header = TRUE, sep = ",", as.is = T, na.strings = c("-1","-9",NA))  %>%
   janitor::clean_names(.)
 

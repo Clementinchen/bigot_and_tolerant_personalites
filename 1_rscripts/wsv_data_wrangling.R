@@ -554,9 +554,53 @@ mysumm <- function(m) {
 mysumm(m1)
 
 
+cb[which(cb$var_label %in% att.itms.use),c("label","answers")] %>% as_tibble() %>% sjPlot::tab_df()
+
+
+d$region_iso_3166_2
+d$region_country_specific
+forcats::as_factor(d$region_country_specific,"label")
 
 
 
-(35+15)/4
-35-12.5
-15-12.5
+d$cntry_region <- haven::as_factor(d$region_country_specific,"label")
+d$cntry_region <- fct_relabel(d$cntry_region, ~ janitor::make_clean_names(.x))
+
+
+levels(d$cntry_region)
+d_no_missing_reg <- 
+  d %>%
+  filter(cntry_region != "missing|no_answer")
+
+bandwith_fidelity <- 
+  d %>%
+  select(cntry_region) %>%
+  group_by(cntry_region) %>%
+  summarise(n = n()) %>%
+  filter(n < 40) %>%
+  pull(cntry_region)
+
+d_no_missing_reg <- 
+  d %>%
+  filter(!(cntry_region %in% bandwith_fidelity))
+
+
+d_long <- d_no_missing_reg |> 
+  select(
+    interview_id,
+    left_right_scale,cntry_region,
+    all_of(att.scales),all_of(att.itms.use)
+  ) |> 
+  pivot_longer(
+    cols = c(all_of(att.scales),all_of(att.itms.use)),
+    names_to = "att_item",values_to = "att_rating") |> 
+  filter(if_all(everything(), ~ !is.na(.)))
+
+m2 <- lmer(att_rating ~ 
+  (1|interview_id) + 
+  (1|left_right_scale) +
+  (1|att_item:cntry_region),
+data = d_long
+)
+
+mysumm(m2)
